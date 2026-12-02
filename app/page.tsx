@@ -6,18 +6,20 @@ import { ProfileSection } from "@/components/ProfileSection";
 import { PublicationsSection } from "@/components/PublicationsSection";
 import { PublicHeader } from "@/components/PublicHeader";
 import { TimelineSection } from "@/components/TimelineSection";
+import { DataStatus } from "@/components/DataStatus";
 
 export default function Home() {
   return (
     <>
       <PublicHeader />
-      <main>
+      <main id="contenido">
+        <DataStatus />
         <Hero />
         <ProfileSection />
-        <TimelineSection />
         <CoursesSection />
         <ForumsSection />
         <PublicationsSection />
+        <TimelineSection />
       </main>
       <Footer />
     </>

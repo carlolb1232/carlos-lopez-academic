@@ -7,6 +7,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import {
@@ -40,6 +41,22 @@ const initialData: AcademicData = {
   courseFiles,
   courseForums,
   publications,
+};
+
+// Keep identity visible without presenting demonstration records as live data.
+const disconnectedData: AcademicData = {
+  profile: {
+    ...profile,
+    summary: "Docencia, investigación y materiales de consulta académica.",
+    metrics: [],
+    interests: [],
+    email: "",
+  },
+  timeline: [],
+  courses: [],
+  courseFiles: [],
+  courseForums: [],
+  publications: [],
 };
 
 type UploadCourseFileInput = {
@@ -82,11 +99,15 @@ export function AcademicDataProvider({
 }: {
   children: React.ReactNode;
 }) {
-  const [data, setData] = useState<AcademicData>(initialData);
+  const [data, setData] = useState<AcademicData>(
+    isSupabaseConfigured ? disconnectedData : initialData,
+  );
   const [loading, setLoading] = useState(isSupabaseConfigured);
   const [pendingMutations, setPendingMutations] = useState(0);
   const [mutationLabel, setMutationLabel] = useState("Guardando cambios...");
   const [error, setError] = useState<string | null>(null);
+  const [localRestored, setLocalRestored] = useState(false);
+  const loadGeneration = useRef(0);
   const mode: DataMode = isSupabaseConfigured ? "supabase" : "local";
   const isMutating = pendingMutations > 0;
 
@@ -98,6 +119,13 @@ export function AcademicDataProvider({
       setError(null);
       try {
         return await operation();
+      } catch (cause) {
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : "No se pudo guardar el cambio. Intenta de nuevo.",
+        );
+        throw cause;
       } finally {
         const remainingDelay = Math.max(0, 350 - (Date.now() - startedAt));
         if (remainingDelay) {
@@ -113,196 +141,243 @@ export function AcademicDataProvider({
 
   const refreshData = useCallback(async () => {
     if (!supabase) return;
+    const generation = ++loadGeneration.current;
     setLoading(true);
     setError(null);
+    try {
+      const [
+        profileResult,
+        coursesResult,
+        filesResult,
+        publicationsResult,
+        timelineResult,
+        forumsResult,
+        repliesResult,
+      ] = await Promise.all([
+        supabase!.from("profiles").select("*").eq("id", "main").maybeSingle(),
+        supabase!
+          .from("courses")
+          .select("*")
+          .order("period", { ascending: false }),
+        supabase!
+          .from("academic_files")
+          .select("*")
+          .order("uploaded_at", { ascending: false }),
+        supabase!
+          .from("publications")
+          .select("*")
+          .order("publication_year", { ascending: false }),
+        supabase!
+          .from("timeline_events")
+          .select("*")
+          .order("event_year", { ascending: true }),
+        supabase!
+          .from("course_forums")
+          .select("*")
+          .order("created_at", { ascending: false }),
+        supabase!
+          .from("forum_replies")
+          .select("*")
+          .order("created_at", { ascending: true }),
+      ]);
 
-    const [
-      profileResult,
-      coursesResult,
-      filesResult,
-      publicationsResult,
-      timelineResult,
-      forumsResult,
-      repliesResult,
-    ] = await Promise.all([
-      supabase!.from("profiles").select("*").eq("id", "main").maybeSingle(),
-      supabase!
-        .from("courses")
-        .select("*")
-        .order("period", { ascending: false }),
-      supabase!
-        .from("academic_files")
-        .select("*")
-        .order("uploaded_at", { ascending: false }),
-      supabase!
-        .from("publications")
-        .select("*")
-        .order("publication_year", { ascending: false }),
-      supabase!
-        .from("timeline_events")
-        .select("*")
-        .order("event_year", { ascending: true }),
-      supabase!
-        .from("course_forums")
-        .select("*")
-        .order("created_at", { ascending: false }),
-      supabase!
-        .from("forum_replies")
-        .select("*")
-        .order("created_at", { ascending: true }),
-    ]);
+      if (generation !== loadGeneration.current) return;
+      const firstError = [
+        profileResult.error,
+        coursesResult.error,
+        filesResult.error,
+        publicationsResult.error,
+        timelineResult.error,
+        forumsResult.error,
+        repliesResult.error,
+      ].find(Boolean);
 
-    const firstError = [
-      profileResult.error,
-      coursesResult.error,
-      filesResult.error,
-      publicationsResult.error,
-      timelineResult.error,
-      forumsResult.error,
-      repliesResult.error,
-    ].find(Boolean);
+      if (firstError) {
+        setError(firstError.message);
+        setLoading(false);
+        return;
+      }
 
-    if (firstError) {
-      setError(firstError.message);
-      setLoading(false);
-      return;
-    }
+      const remoteCourses: Course[] = (coursesResult.data ?? []).map((row) => ({
+        code: row.code,
+        name: row.name,
+        period: row.period,
+        status: row.status,
+        school: row.school ?? "",
+        files: 0,
+        description: row.description ?? "",
+      }));
 
-    const remoteCourses: Course[] = (coursesResult.data ?? []).map((row) => ({
-      code: row.code,
-      name: row.name,
-      period: row.period,
-      status: row.status,
-      school: row.school ?? "",
-      files: 0,
-      description: row.description ?? "",
-    }));
-
-    const publicPaths = (filesResult.data ?? [])
-      .filter((row) => row.visibility === "Publico" && row.storage_path)
-      .map((row) => row.storage_path as string);
-    const signedUrls = publicPaths.length
-      ? await supabase!.storage
-          .from(FILE_BUCKET)
-          .createSignedUrls(publicPaths, 60 * 60)
-      : { data: [], error: null };
-    const signedUrlByPath = new Map(
-      (signedUrls.data ?? []).map((item, index) => [
-        publicPaths[index],
-        item.signedUrl,
-      ]),
-    );
-
-    const remoteFiles: CourseFile[] = (filesResult.data ?? []).map((row) => ({
-      id: row.id,
-      courseCode: row.course_code,
-      title: row.title,
-      type: row.file_type ?? "FILE",
-      visibility: row.visibility,
-      uploadedAt: row.uploaded_at,
-      category: row.category ?? "Otro",
-      fileUrl: row.storage_path
-        ? signedUrlByPath.get(row.storage_path)
-        : (row.file_url ?? undefined),
-      storagePath: row.storage_path ?? undefined,
-    }));
-
-    const coursesWithCounts = remoteCourses.map((course) => ({
-      ...course,
-      files: remoteFiles.filter((file) => file.courseCode === course.code)
-        .length,
-    }));
-
-    const remoteReplies: Array<ForumReply & { forumId: string }> = (
-      repliesResult.data ?? []
-    ).map((row) => ({
-      id: row.id,
-      forumId: row.forum_id,
-      author: row.author_name,
-      body: row.body,
-      likes: row.likes ?? 0,
-      level: row.depth,
-      parentId: row.parent_reply_id ?? undefined,
-    }));
-
-    const remoteForums: CourseForum[] = (forumsResult.data ?? []).map((row) => {
-      const thread = remoteReplies
-        .filter((reply) => reply.forumId === row.id)
-        .map(({ forumId: _forumId, ...reply }) => reply);
-      const course = coursesWithCounts.find(
-        (item) => item.code === row.course_code,
+      const accessiblePaths = (filesResult.data ?? [])
+        .filter((row) => row.storage_path)
+        .map((row) => row.storage_path as string);
+      const signedUrls = accessiblePaths.length
+        ? await supabase!.storage
+            .from(FILE_BUCKET)
+            .createSignedUrls(accessiblePaths, 60 * 60)
+        : { data: [], error: null };
+      const signedUrlByPath = new Map(
+        (signedUrls.data ?? []).map((item, index) => [
+          accessiblePaths[index],
+          item.signedUrl,
+        ]),
       );
-      return {
+
+      const remoteFiles: CourseFile[] = (filesResult.data ?? []).map((row) => ({
         id: row.id,
         courseCode: row.course_code,
-        courseName: course?.name ?? row.course_code,
         title: row.title,
-        status: row.status,
-        replies: thread.length,
-        likes: row.likes ?? 0,
-        lastActivity: formatDate(row.updated_at),
-        excerpt: row.description ?? "",
-        thread,
-      };
-    });
+        type: row.file_type ?? "FILE",
+        visibility: row.visibility,
+        uploadedAt: row.uploaded_at,
+        category: row.category ?? "Otro",
+        fileUrl: row.storage_path
+          ? signedUrlByPath.get(row.storage_path)
+          : (row.file_url ?? undefined),
+        storagePath: row.storage_path ?? undefined,
+      }));
 
-    setData({
-      profile: profileResult.data
-        ? {
-            name: profileResult.data.full_name,
-            role: profileResult.data.role ?? "",
-            institution: profileResult.data.institution ?? "",
-            location: profileResult.data.location ?? "",
-            summary: profileResult.data.bio ?? "",
-            email: profileResult.data.email ?? "",
-            interests: profileResult.data.interests ?? [],
-            metrics: profileResult.data.metrics ?? [],
-          }
-        : initialData.profile,
-      courses: coursesWithCounts,
-      courseFiles: remoteFiles,
-      publications: (publicationsResult.data ?? []).map((row) => ({
+      const coursesWithCounts = remoteCourses.map((course) => ({
+        ...course,
+        files: remoteFiles.filter((file) => file.courseCode === course.code)
+          .length,
+      }));
+
+      const remoteReplies: Array<ForumReply & { forumId: string }> = (
+        repliesResult.data ?? []
+      ).map((row) => ({
         id: row.id,
-        title: row.title,
-        year: String(row.publication_year),
-        type: row.publication_type,
-        venue: row.venue ?? "",
-        authors: row.authors ?? "",
-        status: row.status ?? "",
-      })),
-      timeline: (timelineResult.data ?? []).map((row) => ({
-        id: row.id,
-        year: row.event_year,
-        title: row.title,
-        type: row.category,
-        description: row.description ?? "",
-      })),
-      courseForums: remoteForums,
-    });
-    setLoading(false);
+        forumId: row.forum_id,
+        author: row.author_name,
+        body: row.body,
+        likes: row.likes ?? 0,
+        level: row.depth,
+        parentId: row.parent_reply_id ?? undefined,
+      }));
+
+      const remoteForums: CourseForum[] = (forumsResult.data ?? []).map(
+        (row) => {
+          const thread = remoteReplies
+            .filter((reply) => reply.forumId === row.id)
+            .map(({ forumId: _forumId, ...reply }) => reply);
+          const course = coursesWithCounts.find(
+            (item) => item.code === row.course_code,
+          );
+          return {
+            id: row.id,
+            courseCode: row.course_code,
+            courseName: course?.name ?? row.course_code,
+            title: row.title,
+            status: row.status,
+            replies: thread.length,
+            likes: row.likes ?? 0,
+            lastActivity: formatDate(row.updated_at),
+            excerpt: row.description ?? "",
+            thread,
+          };
+        },
+      );
+
+      if (generation !== loadGeneration.current) return;
+      setData({
+        profile: profileResult.data
+          ? {
+              name: profileResult.data.full_name,
+              role: profileResult.data.role ?? "",
+              institution: profileResult.data.institution ?? "",
+              location: profileResult.data.location ?? "",
+              summary: profileResult.data.bio ?? "",
+              email: profileResult.data.email ?? "",
+              interests: profileResult.data.interests ?? [],
+              metrics: profileResult.data.metrics ?? [],
+            }
+          : disconnectedData.profile,
+        courses: coursesWithCounts,
+        courseFiles: remoteFiles,
+        publications: (publicationsResult.data ?? []).map((row) => ({
+          id: row.id,
+          title: row.title,
+          year: String(row.publication_year),
+          type: row.publication_type,
+          venue: row.venue ?? "",
+          authors: row.authors ?? "",
+          status: row.status ?? "",
+        })),
+        timeline: (timelineResult.data ?? []).map((row) => ({
+          id: row.id,
+          year: row.event_year,
+          title: row.title,
+          type: row.category,
+          description: row.description ?? "",
+        })),
+        courseForums: remoteForums,
+      });
+      setLoading(false);
+    } catch (cause) {
+      if (generation === loadGeneration.current)
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : "No se pudo cargar la información.",
+        );
+    } finally {
+      if (generation === loadGeneration.current) setLoading(false);
+    }
   }, []);
 
   useEffect(() => {
     if (supabase) {
-      void refreshData();
-      return;
+      const initialLoad = window.setTimeout(() => void refreshData(), 0);
+      let authLoad: number | undefined;
+      const {
+        data: { subscription },
+      } = supabase.auth.onAuthStateChange(() => {
+        // Clear admin-only file metadata immediately when identity changes.
+        ++loadGeneration.current;
+        setData(disconnectedData);
+        window.clearTimeout(authLoad);
+        authLoad = window.setTimeout(() => void refreshData(), 0);
+      });
+      return () => {
+        window.clearTimeout(initialLoad);
+        window.clearTimeout(authLoad);
+        subscription.unsubscribe();
+      };
     }
-    const saved = window.localStorage.getItem(STORAGE_KEY);
-    if (saved) {
+    const restore = window.setTimeout(() => {
       try {
-        setData(JSON.parse(saved) as AcademicData);
+        const saved = window.localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved) as AcademicData;
+          if (
+            parsed.profile &&
+            [
+              parsed.courses,
+              parsed.courseFiles,
+              parsed.courseForums,
+              parsed.publications,
+              parsed.timeline,
+            ].every(Array.isArray)
+          )
+            setData(parsed);
+        }
       } catch {
-        window.localStorage.removeItem(STORAGE_KEY);
+        /* Browser storage can be disabled. The demo remains usable. */
       }
-    }
-    setLoading(false);
+      setLocalRestored(true);
+    }, 0);
+    return () => window.clearTimeout(restore);
   }, [refreshData]);
 
   useEffect(() => {
-    if (!supabase) {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    if (!supabase && localRestored) {
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+      } catch {
+        /* Private browsing may deny persistence. */
+      }
     }
-  }, [data]);
+  }, [data, localRestored]);
 
   const runRemote = useCallback(
     async (operation: () => Promise<{ error: { message: string } | null }>) => {
@@ -406,6 +481,8 @@ export function AcademicDataProvider({
         }),
       uploadCourseFile: async ({ courseCode, file, category, visibility }) =>
         runMutation("Subiendo archivo...", async () => {
+          if (file.size > 52_428_800)
+            throw new Error("El archivo supera el límite de 50 MB.");
           const extension = file.name.split(".").pop()?.toUpperCase() || "FILE";
           const id = makeId("file");
           let storagePath: string | undefined;
@@ -424,7 +501,9 @@ export function AcademicDataProvider({
               throw upload.error;
             }
           } else {
-            fileUrl = URL.createObjectURL(file);
+            throw new Error(
+              "La carga de archivos requiere conexión con el almacenamiento. El archivo no se guardó.",
+            );
           }
 
           const fileRecord: CourseFile = {
@@ -440,30 +519,39 @@ export function AcademicDataProvider({
           };
 
           if (supabase) {
-            await runRemote(async () =>
-              supabase!.from("academic_files").insert({
-                id: fileRecord.id,
-                course_code: fileRecord.courseCode,
-                title: fileRecord.title,
-                file_type: fileRecord.type,
-                visibility: fileRecord.visibility,
-                uploaded_at: fileRecord.uploadedAt,
-                category: fileRecord.category,
-                file_url: fileRecord.fileUrl,
-                storage_path: fileRecord.storagePath,
-              }),
-            );
+            try {
+              await runRemote(async () =>
+                supabase!.from("academic_files").insert({
+                  id: fileRecord.id,
+                  course_code: fileRecord.courseCode,
+                  title: fileRecord.title,
+                  file_type: fileRecord.type,
+                  visibility: fileRecord.visibility,
+                  uploaded_at: fileRecord.uploadedAt,
+                  category: fileRecord.category,
+                  file_url: fileRecord.fileUrl,
+                  storage_path: fileRecord.storagePath,
+                }),
+              );
+            } catch (cause) {
+              // Compensate only this upload when its metadata could not be saved.
+              if (storagePath)
+                await supabase.storage.from(FILE_BUCKET).remove([storagePath]);
+              throw cause;
+            }
           }
           setData((current) => addFileToState(current, fileRecord));
+          if (supabase) await refreshData();
         }),
       deleteCourseFile: async (id) =>
         runMutation("Eliminando archivo...", async () => {
           const removed = data.courseFiles.find((file) => file.id === id);
           if (supabase) {
             if (removed?.storagePath) {
-              await supabase!.storage
+              const removal = await supabase!.storage
                 .from(FILE_BUCKET)
                 .remove([removed.storagePath]);
+              if (removal.error) throw removal.error;
             }
             await runRemote(async () =>
               supabase!.from("academic_files").delete().eq("id", id),
@@ -566,7 +654,6 @@ export function AcademicDataProvider({
                 author_name: reply.author,
                 body: reply.body,
                 depth: reply.level,
-                likes: reply.likes,
                 parent_reply_id: reply.parentId ?? null,
               }),
             );
@@ -591,6 +678,8 @@ export function AcademicDataProvider({
             await runRemote(async () =>
               supabase!.rpc("increment_forum_like", { target_id: forumId }),
             );
+            await refreshData();
+            return;
           }
           setData((current) => ({
             ...current,
@@ -607,6 +696,8 @@ export function AcademicDataProvider({
             await runRemote(async () =>
               supabase!.rpc("increment_reply_like", { target_id: replyId }),
             );
+            await refreshData();
+            return;
           }
           setData((current) => ({
             ...current,
@@ -706,7 +797,6 @@ function MutationLoader({ label }: { label: string }) {
   return (
     <div
       aria-live="assertive"
-      aria-modal="true"
       className="fixed inset-0 z-[100] grid place-items-center bg-ink/45 px-5 backdrop-blur-[2px]"
       role="status"
     >

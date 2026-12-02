@@ -1,60 +1,92 @@
 "use client";
-
-import { FileText, Filter, Search } from "lucide-react";
+import { Search } from "lucide-react";
+import { useState } from "react";
 import { useAcademicData } from "@/components/AcademicDataProvider";
-
+import { matchesSearch } from "@/lib/catalog";
 export function PublicationsSection() {
-  const { publications } = useAcademicData();
-
+  const { publications, loading } = useAcademicData();
+  const [query, setQuery] = useState(""),
+    [type, setType] = useState("");
+  const visible = publications.filter(
+    (p) => p.status.toLowerCase() !== "borrador",
+  );
+  const types = [...new Set(visible.map((p) => p.type))];
+  const results = visible.filter(
+    (p) =>
+      (!type || p.type === type) &&
+      matchesSearch(query, p.title, p.authors, p.year, p.venue),
+  );
   return (
-    <section className="bg-white py-20" id="publicaciones">
+    <section
+      className="bg-white py-20"
+      id="publicaciones"
+      aria-labelledby="publications-title"
+    >
       <div className="section-shell">
-        <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
-          <div className="max-w-2xl">
-            <p className="text-sm font-bold uppercase tracking-[0.16em] text-gold">
-              Produccion cientifica
+        <div className="section-intro">
+          <div>
+            <h2 id="publications-title">Publicaciones</h2>
+            <p>
+              Artículos, ponencias e informes. Busca por título, autor o año.
             </p>
-            <h2 className="mt-3 break-words text-3xl font-bold text-ink sm:text-4xl">
-              Articulos, ponencias, informes y trabajos academicos.
-            </h2>
-          </div>
-          <div className="flex w-full flex-col gap-3 sm:flex-row lg:w-auto">
-            <label className="flex h-11 min-w-64 items-center gap-2 rounded border border-ink/12 bg-paper px-3 text-sm text-muted">
-              <Search size={16} />
-              <input className="w-full bg-transparent outline-none" placeholder="Buscar publicacion" />
-            </label>
-            <button className="focus-ring inline-flex h-11 items-center justify-center gap-2 rounded border border-ink/12 bg-paper px-4 text-sm font-bold">
-              <Filter size={16} />
-              Filtrar
-            </button>
           </div>
         </div>
-        <div className="mt-10 overflow-hidden rounded border border-ink/10 bg-paper">
-          <div className="grid grid-cols-[1.4fr_0.5fr_0.7fr_0.7fr] gap-4 border-b border-ink/10 bg-ink px-5 py-4 text-sm font-bold text-white max-md:hidden">
-            <span>Titulo</span>
-            <span>Año</span>
-            <span>Tipo</span>
-            <span>Estado</span>
-          </div>
-          {publications.map((publication) => (
-            <article
-              className="grid gap-3 border-b border-ink/10 px-5 py-5 last:border-b-0 md:grid-cols-[1.4fr_0.5fr_0.7fr_0.7fr]"
-              key={publication.id}
-            >
+        <div className="catalog-toolbar">
+          <label className="search-field">
+            <Search size={18} />
+            <span className="sr-only">Buscar publicación</span>
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Título, autor o año"
+            />
+          </label>
+          <label className="type-filter">
+            <span>Tipo de publicación</span>
+            <select value={type} onChange={(e) => setType(e.target.value)}>
+              <option value="">Todos los tipos</option>
+              {types.map((t) => (
+                <option key={t}>{t}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <p className="catalog-count" role="status">
+          {loading
+            ? "Cargando publicaciones…"
+            : `${results.length} ${results.length === 1 ? "publicación" : "publicaciones"}`}
+        </p>
+        <div className="publication-list">
+          {results.map((p) => (
+            <article className="publication-entry" key={p.id}>
+              <span className="publication-year">{p.year}</span>
               <div>
-                <h3 className="font-bold">{publication.title}</h3>
-                <p className="mt-1 text-sm text-ink/65">{publication.authors}</p>
-                <p className="mt-1 text-sm text-ink/55">{publication.venue}</p>
+                <p className="publication-type">
+                  {p.type} · {p.venue}
+                </p>
+                <h3>{p.title}</h3>
+                <p>{p.authors}</p>
               </div>
-              <span className="text-sm font-bold text-copper">{publication.year}</span>
-              <span className="text-sm font-semibold text-ink/70">{publication.type}</span>
-              <span className="inline-flex h-8 w-fit items-center gap-2 rounded bg-white px-3 text-sm font-bold text-moss">
-                <FileText size={15} />
-                {publication.status}
-              </span>
+              <span className="status-label">{p.status}</span>
             </article>
           ))}
         </div>
+        {!results.length && !loading && (
+          <div className="empty-state">
+            <h3>No hay publicaciones que coincidan</h3>
+            <p>Cambia la búsqueda o selecciona otro tipo.</p>
+            <button
+              type="button"
+              onClick={() => {
+                setQuery("");
+                setType("");
+              }}
+            >
+              Limpiar filtros
+            </button>
+          </div>
+        )}
       </div>
     </section>
   );

@@ -3,6 +3,9 @@ node_modules
 out
 .env
 .env.local
+.env.*
+!.env.example
+*.tsbuildinfo
 dist
 coverage
 .vercel

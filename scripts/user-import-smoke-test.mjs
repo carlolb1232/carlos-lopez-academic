@@ -1,3 +1,6 @@
+if (process.env.ALLOW_MUTATING_SMOKE !== "true") {
+  throw new Error("Esta prueba crea registros. Usa un entorno de pruebas y ALLOW_MUTATING_SMOKE=true.");
+}
 const {
   NEXT_PUBLIC_SUPABASE_URL,
   NEXT_PUBLIC_SUPABASE_ANON_KEY,
@@ -67,8 +70,8 @@ try {
     );
   }
 
-  if (result.temporaryPassword !== "Prueba.Codex#2026") {
-    throw new Error("La contraseña temporal no sigue el formato esperado.");
+  if (!result.temporaryPassword || result.temporaryPassword.length < 24) {
+    throw new Error("La contraseña temporal no tiene suficiente longitud.");
   }
 
   const studentLogin = await authRequest("token?grant_type=password", {

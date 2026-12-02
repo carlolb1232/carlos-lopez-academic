@@ -1,10 +1,17 @@
 import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
+import {
+  createTemporaryPassword,
+  normalizeImportedUser,
+  MAX_IMPORT_USERS,
+  type ImportedUser,
+} from "@/lib/import-security";
+import { readLimitedJson, PayloadTooLargeError } from "@/lib/request-body";
 
-type ImportedUser = {
-  firstName: string;
-  lastName: string;
-  email: string;
+export const maxDuration = 60;
+const privateHeaders = {
+  "Cache-Control": "no-store, private",
+  Pragma: "no-cache",
 };
 
 type ImportResult = ImportedUser & {
@@ -12,32 +19,6 @@ type ImportResult = ImportedUser & {
   temporaryPassword?: string;
   message?: string;
 };
-
-const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-function normalizeName(value: unknown) {
-  return String(value ?? "")
-    .trim()
-    .replace(/\s+/g, " ");
-}
-
-function passwordPart(value: string) {
-  return value
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-zA-Z0-9]/g, "")
-    .slice(0, 18);
-}
-
-function capitalize(value: string) {
-  return value ? `${value[0].toUpperCase()}${value.slice(1).toLowerCase()}` : "";
-}
-
-function temporaryPassword(user: ImportedUser) {
-  const lastName = capitalize(passwordPart(user.lastName.split(" ")[0]));
-  const firstName = capitalize(passwordPart(user.firstName.split(" ")[0]));
-  return `${lastName}.${firstName}#${new Date().getFullYear()}`;
-}
 
 export async function POST(request: Request) {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -83,9 +64,22 @@ export async function POST(request: Request) {
     );
   }
 
-  const body = (await request.json().catch(() => null)) as {
+  let body: {
     users?: ImportedUser[];
   } | null;
+  try {
+    body = (await readLimitedJson(request)) as typeof body;
+  } catch (error) {
+    if (error instanceof PayloadTooLargeError)
+      return NextResponse.json(
+        { error: "El archivo supera el tamaño permitido." },
+        { status: 413, headers: privateHeaders },
+      );
+    return NextResponse.json(
+      { error: "No se pudo leer la solicitud." },
+      { status: 400, headers: privateHeaders },
+    );
+  }
   const users = body?.users;
 
   if (!Array.isArray(users) || users.length === 0) {
@@ -95,29 +89,23 @@ export async function POST(request: Request) {
     );
   }
 
-  if (users.length > 500) {
+  if (users.length > MAX_IMPORT_USERS) {
     return NextResponse.json(
-      { error: "Cada importación admite como máximo 500 usuarios." },
+      { error: "Cada importación admite como máximo 100 usuarios." },
       { status: 400 },
     );
   }
 
-  const normalizedUsers = users.map((user) => ({
-    firstName: normalizeName(user.firstName),
-    lastName: normalizeName(user.lastName),
-    email: normalizeName(user.email).toLowerCase(),
-  }));
+  const normalizedUsers = users.map(normalizeImportedUser);
   const seenEmails = new Set<string>();
   const results: ImportResult[] = [];
 
   for (const user of normalizedUsers) {
-    if (
-      user.firstName.length < 2 ||
-      user.lastName.length < 2 ||
-      !emailPattern.test(user.email)
-    ) {
+    if (!user) {
       results.push({
-        ...user,
+        firstName: "",
+        lastName: "",
+        email: "",
         status: "error",
         message: "Nombre, apellido o correo inválido.",
       });
@@ -134,7 +122,7 @@ export async function POST(request: Request) {
     }
     seenEmails.add(user.email);
 
-    const password = temporaryPassword(user);
+    const password = createTemporaryPassword();
     const { error } = await adminClient.auth.admin.createUser({
       email: user.email,
       password,
@@ -164,9 +152,12 @@ export async function POST(request: Request) {
     });
   }
 
-  return NextResponse.json({
-    results,
-    created: results.filter((result) => result.status === "created").length,
-    failed: results.filter((result) => result.status === "error").length,
-  });
+  return NextResponse.json(
+    {
+      results,
+      created: results.filter((result) => result.status === "created").length,
+      failed: results.filter((result) => result.status === "error").length,
+    },
+    { headers: privateHeaders },
+  );
 }

@@ -115,7 +115,10 @@ function downloadCsv(filename: string, rows: string[][]) {
   const content = rows
     .map((row) =>
       row
-        .map((cell) => `"${String(cell).replaceAll('"', '""')}"`)
+        .map((cell) => {
+          const safe = /^[=+@\-\t\r]/.test(cell) ? `'${cell}` : cell;
+          return `"${safe.replaceAll('"', '""')}"`;
+        })
         .join(","),
     )
     .join("\n");
@@ -149,6 +152,8 @@ export function UserImportPanel() {
     setResults([]);
 
     try {
+      if (file.size > 2_000_000)
+        throw new Error("El archivo debe pesar menos de 2 MB.");
       let rows: unknown[][];
       if (file.name.toLowerCase().endsWith(".csv")) {
         rows = parseCsv(await file.text());
@@ -156,7 +161,12 @@ export function UserImportPanel() {
         const { readSheet } = await import("read-excel-file/browser");
         rows = await readSheet(file);
       }
-      setPreview(rowsToUsers(rows));
+      const users = rowsToUsers(rows);
+      if (users.length > 100)
+        throw new Error(
+          "Importa hasta 100 personas por archivo. Divide las listas más grandes.",
+        );
+      setPreview(users);
       setFilename(file.name);
     } catch (fileError) {
       setPreview([]);
@@ -231,7 +241,9 @@ export function UserImportPanel() {
           </div>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
             Importa una hoja con las columnas Nombre, Apellido y Correo. Cada
-            persona recibirá una cuenta confirmada con contraseña temporal.
+            persona tendrá una cuenta con una contraseña temporal aleatoria.
+            Descarga las credenciales y entrégalas por un canal privado; no se
+            envían por correo automáticamente.
           </p>
         </div>
         <button
@@ -308,8 +320,8 @@ export function UserImportPanel() {
           </div>
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
             <p className="text-sm text-muted">
-              {validUsers.length} válidos ·{" "}
-              {preview.length - validUsers.length} con errores
+              {validUsers.length} válidos · {preview.length - validUsers.length}{" "}
+              con errores
             </p>
             <button
               className="focus-ring inline-flex h-10 items-center gap-2 rounded bg-ocean px-4 text-sm font-bold text-white disabled:opacity-50"

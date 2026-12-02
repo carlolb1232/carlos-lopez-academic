@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  Download,
+  FileText,
   KeyRound,
   LogIn,
   LogOut,
@@ -59,11 +59,11 @@ export function PublicHeader() {
             <span className="block truncate text-sm font-bold leading-tight">
               {profile.name}
             </span>
-            <span className="block text-xs text-muted">Perfil academico</span>
+            <span className="block text-xs text-muted">Perfil académico</span>
           </span>
         </Link>
 
-        <nav className="hidden items-center gap-5 text-sm font-medium text-ink/78 md:flex">
+        <nav className="hidden items-center gap-5 text-sm font-medium text-ink/78 xl:flex">
           {navigation.map(([label, href]) => (
             <a className="focus-ring" href={href} key={href}>
               {label}
@@ -71,7 +71,7 @@ export function PublicHeader() {
           ))}
         </nav>
 
-        <div className="hidden items-center gap-2 md:flex">
+        <div className="hidden items-center gap-2 xl:flex">
           {authReady && user ? (
             <div className="flex items-center gap-2 rounded border border-ink/12 bg-white pl-3">
               <UserRound size={16} className="text-ocean" />
@@ -104,24 +104,28 @@ export function PublicHeader() {
               Ingresar
             </button>
           )}
-          <a
-            className="focus-ring hidden h-10 items-center gap-2 rounded border border-ink/15 px-3 text-sm font-semibold lg:flex"
-            href={`mailto:${profile.email}`}
-          >
-            <Mail size={16} />
-            Contacto
-          </a>
+          {profile.email && (
+            <a
+              className="focus-ring hidden h-10 items-center gap-2 rounded border border-ink/15 px-3 text-sm font-semibold lg:flex"
+              href={`mailto:${profile.email}`}
+            >
+              <Mail size={16} />
+              Contacto
+            </a>
+          )}
           <a
             className="focus-ring hidden h-10 items-center gap-2 rounded bg-ocean px-3 text-sm font-semibold text-white lg:flex"
-            href="#"
+            href="/cv"
+            aria-label="Consultar hoja de vida"
           >
-            <Download size={16} />
+            <FileText size={16} />
             CV
           </a>
           <Link
             className="focus-ring grid h-10 w-10 place-items-center rounded bg-ink text-white"
             href="/admin"
-            title="Admin"
+            title="Administración"
+            aria-label="Administración"
           >
             <ShieldCheck size={18} />
           </Link>
@@ -130,7 +134,7 @@ export function PublicHeader() {
         <button
           aria-expanded={mobileOpen}
           aria-label={mobileOpen ? "Cerrar menú" : "Abrir menú"}
-          className="focus-ring grid h-10 w-10 shrink-0 place-items-center rounded border border-ink/15 bg-white md:hidden"
+          className="focus-ring grid h-10 w-10 shrink-0 place-items-center rounded border border-ink/15 bg-white xl:hidden"
           onClick={() => setMobileOpen((current) => !current)}
           type="button"
         >
@@ -139,7 +143,7 @@ export function PublicHeader() {
       </div>
 
       {mobileOpen ? (
-        <div className="border-t border-ink/10 bg-white shadow-soft md:hidden">
+        <div className="border-t border-ink/10 bg-white shadow-soft xl:hidden">
           <div className="section-shell grid gap-1 py-3 text-sm font-semibold">
             {navigation.map(([label, href]) => (
               <a
@@ -194,21 +198,23 @@ export function PublicHeader() {
                 Ingresar
               </button>
             )}
+            {profile.email && (
+              <a
+                className="focus-ring flex items-center gap-3 rounded px-3 py-3 hover:bg-paper"
+                href={`mailto:${profile.email}`}
+                onClick={() => setMobileOpen(false)}
+              >
+                <Mail size={17} />
+                Contacto
+              </a>
+            )}
             <a
               className="focus-ring flex items-center gap-3 rounded px-3 py-3 hover:bg-paper"
-              href={`mailto:${profile.email}`}
+              href="/cv"
               onClick={() => setMobileOpen(false)}
             >
-              <Mail size={17} />
-              Contacto
-            </a>
-            <a
-              className="focus-ring flex items-center gap-3 rounded px-3 py-3 hover:bg-paper"
-              href="#"
-              onClick={() => setMobileOpen(false)}
-            >
-              <Download size={17} />
-              Descargar CV
+              <FileText size={17} />
+              Ver hoja de vida
             </a>
             <Link
               className="focus-ring flex items-center gap-3 rounded px-3 py-3 hover:bg-paper"

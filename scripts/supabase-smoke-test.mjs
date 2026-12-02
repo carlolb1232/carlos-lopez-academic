@@ -1,3 +1,6 @@
+if (process.env.ALLOW_MUTATING_SMOKE !== "true") {
+  throw new Error("Esta prueba crea registros. Usa un entorno de pruebas y ALLOW_MUTATING_SMOKE=true.");
+}
 import { createClient } from "@supabase/supabase-js";
 import WebSocket from "ws";
 

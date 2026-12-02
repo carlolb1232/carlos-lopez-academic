@@ -20,6 +20,7 @@ import {
 import type { FormEvent } from "react";
 import { allowPublicSignup } from "@/lib/auth-config";
 import { supabase } from "@/lib/supabase";
+import { AccessibleDialog } from "./AccessibleDialog";
 
 type AuthMode = "login" | "register";
 
@@ -85,9 +86,7 @@ export function CommunityAuthProvider({
   }, []);
 
   const openAuth = useCallback((nextMode: AuthMode = "login") => {
-    setMode(
-      nextMode === "register" && !allowPublicSignup ? "login" : nextMode,
-    );
+    setMode(nextMode === "register" && !allowPublicSignup ? "login" : nextMode);
     setError("");
     setMessage("");
     setIsOpen(true);
@@ -125,19 +124,18 @@ export function CommunityAuthProvider({
         if (supabase) await supabase.auth.signOut();
       },
     }),
-    [
-      authReady,
-      displayName,
-      openAuth,
-      openPasswordChange,
-      requireAuth,
-      user,
-    ],
+    [authReady, displayName, openAuth, openPasswordChange, requireAuth, user],
   );
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!supabase || !email.trim() || !password) return;
+    if (!supabase) {
+      setError(
+        "El acceso no está disponible en la demostración local. Puedes explorar el contenido público.",
+      );
+      return;
+    }
+    if (!email.trim() || !password) return;
 
     setBusy(true);
     setError("");
@@ -235,10 +233,9 @@ export function CommunityAuthProvider({
     <CommunityAuthContext.Provider value={value}>
       {children}
       {isOpen ? (
-        <div
-          aria-modal="true"
-          className="fixed inset-0 z-[90] grid place-items-center bg-ink/55 px-5 backdrop-blur-sm"
-          role="dialog"
+        <AccessibleDialog
+          title="Acceso a la comunidad"
+          onClose={() => setIsOpen(false)}
         >
           <form
             className="relative w-full max-w-md rounded border border-ink/10 bg-white p-6 shadow-2xl"
@@ -271,32 +268,34 @@ export function CommunityAuthProvider({
               </p>
             ) : null}
 
-            <div
-              className={`mt-5 grid rounded border border-ink/10 bg-paper p-1 ${
-                allowPublicSignup ? "grid-cols-2" : "grid-cols-1"
-              }`}
-            >
-              <button
-                className={`h-9 rounded text-sm font-bold ${
-                  mode === "login" ? "bg-ink text-white" : "text-ink/65"
+            {allowPublicSignup && (
+              <div
+                className={`mt-5 grid rounded border border-ink/10 bg-paper p-1 ${
+                  allowPublicSignup ? "grid-cols-2" : "grid-cols-1"
                 }`}
-                onClick={() => setMode("login")}
-                type="button"
               >
-                Ingresar
-              </button>
-              {allowPublicSignup ? (
                 <button
                   className={`h-9 rounded text-sm font-bold ${
-                    mode === "register" ? "bg-ink text-white" : "text-ink/65"
+                    mode === "login" ? "bg-ink text-white" : "text-ink/65"
                   }`}
-                  onClick={() => setMode("register")}
+                  onClick={() => setMode("login")}
                   type="button"
                 >
-                  Crear cuenta
+                  Ingresar
                 </button>
-              ) : null}
-            </div>
+                {allowPublicSignup ? (
+                  <button
+                    className={`h-9 rounded text-sm font-bold ${
+                      mode === "register" ? "bg-ink text-white" : "text-ink/65"
+                    }`}
+                    onClick={() => setMode("register")}
+                    type="button"
+                  >
+                    Crear cuenta
+                  </button>
+                ) : null}
+              </div>
+            )}
 
             <div className="mt-5 grid gap-4">
               {mode === "register" ? (
@@ -314,6 +313,8 @@ export function CommunityAuthProvider({
                 <input
                   className="h-11 rounded border border-ink/12 px-3 font-normal outline-none"
                   onChange={(event) => setEmail(event.target.value)}
+                  autoComplete="email"
+                  required
                   type="email"
                   value={email}
                 />
@@ -324,16 +325,24 @@ export function CommunityAuthProvider({
                   className="h-11 rounded border border-ink/12 px-3 font-normal outline-none"
                   minLength={8}
                   onChange={(event) => setPassword(event.target.value)}
+                  autoComplete={
+                    mode === "login" ? "current-password" : "new-password"
+                  }
+                  required
                   type="password"
                   value={password}
                 />
               </label>
 
               {error ? (
-                <p className="text-sm font-semibold text-copper">{error}</p>
+                <p role="alert" className="text-sm font-semibold text-copper">
+                  {error}
+                </p>
               ) : null}
               {message ? (
-                <p className="text-sm font-semibold text-moss">{message}</p>
+                <p role="status" className="text-sm font-semibold text-moss">
+                  {message}
+                </p>
               ) : null}
 
               <button
@@ -351,13 +360,12 @@ export function CommunityAuthProvider({
               </button>
             </div>
           </form>
-        </div>
+        </AccessibleDialog>
       ) : null}
       {passwordOpen && user ? (
-        <div
-          aria-modal="true"
-          className="fixed inset-0 z-[95] grid place-items-center bg-ink/55 px-5 backdrop-blur-sm"
-          role="dialog"
+        <AccessibleDialog
+          title="Cambiar contraseña"
+          onClose={() => setPasswordOpen(false)}
         >
           <form
             className="relative w-full max-w-md rounded border border-ink/10 bg-white p-6 shadow-2xl"
@@ -422,7 +430,7 @@ export function CommunityAuthProvider({
               </button>
             </div>
           </form>
-        </div>
+        </AccessibleDialog>
       ) : null}
     </CommunityAuthContext.Provider>
   );

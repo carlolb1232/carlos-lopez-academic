@@ -6,8 +6,14 @@ import { makeId, useAcademicData } from "@/components/AcademicDataProvider";
 import { useCommunityAuth } from "@/components/CommunityAuthProvider";
 
 export function ForumsSection() {
-  const { addForumReply, courseForums, likeForum, likeReply } =
-    useAcademicData();
+  const {
+    addForumReply,
+    courseForums,
+    likeForum,
+    likeReply,
+    isMutating,
+    loading,
+  } = useAcademicData();
   const { displayName, openAuth, requireAuth, user } = useCommunityAuth();
   const [bodies, setBodies] = useState<Record<string, string>>({});
   const [targets, setTargets] = useState<Record<string, string>>({});
@@ -19,15 +25,19 @@ export function ForumsSection() {
     if (!forum || !body || forum.status !== "Abierto") return;
     const target = forum.thread.find((reply) => reply.id === targets[forumId]);
     const level = (target ? Math.min(target.level + 1, 3) : 1) as 1 | 2 | 3;
-    await addForumReply(forumId, {
-      id: makeId("reply"),
-      author: displayName,
-      body,
-      likes: 0,
-      level,
-      parentId: target?.id,
-    });
-    setBodies((current) => ({ ...current, [forumId]: "" }));
+    try {
+      await addForumReply(forumId, {
+        id: makeId("reply"),
+        author: displayName,
+        body,
+        likes: 0,
+        level,
+        parentId: target?.id,
+      });
+      setBodies((current) => ({ ...current, [forumId]: "" }));
+    } catch {
+      /* The provider reports the failure; preserve the response draft. */
+    }
   }
 
   function selectReplyTarget(forumId: string, replyId: string) {
@@ -37,21 +47,18 @@ export function ForumsSection() {
 
   function handleForumLike(forumId: string) {
     if (!requireAuth()) return;
-    void likeForum(forumId);
+    void likeForum(forumId).catch(() => {});
   }
 
   function handleReplyLike(forumId: string, replyId: string) {
     if (!requireAuth()) return;
-    void likeReply(forumId, replyId);
+    void likeReply(forumId, replyId).catch(() => {});
   }
 
   return (
     <section className="bg-white py-20" id="foros">
       <div className="section-shell">
         <div className="max-w-2xl">
-          <p className="text-sm font-bold uppercase tracking-[0.16em] text-moss">
-            Foros por curso
-          </p>
           <h2 className="mt-3 break-words text-3xl font-bold text-ink sm:text-4xl">
             Conversaciones académicas por curso.
           </h2>
@@ -62,6 +69,13 @@ export function ForumsSection() {
         </div>
 
         <div className="mt-10 grid gap-5 lg:grid-cols-3">
+          {!courseForums.length && (
+            <p>
+              {loading
+                ? "Cargando conversaciones…"
+                : "No hay conversaciones disponibles en este momento."}
+            </p>
+          )}
           {courseForums.map((forum) => (
             <article
               className="rounded border border-ink/10 bg-paper p-5 shadow-soft"
@@ -91,6 +105,7 @@ export function ForumsSection() {
                   {forum.replies} respuestas
                 </span>
                 <button
+                  disabled={isMutating}
                   className="focus-ring inline-flex items-center gap-2 rounded bg-white px-2 py-1"
                   onClick={() => handleForumLike(forum.id)}
                 >
@@ -118,13 +133,15 @@ export function ForumsSection() {
                     </p>
                     <div className="mt-3 flex flex-wrap gap-2 text-xs font-bold">
                       <button
+                        disabled={isMutating}
+                        aria-label={`Me gusta la respuesta de ${reply.author}`}
                         className="focus-ring inline-flex h-8 items-center gap-1 rounded bg-paper px-2 text-ink/72"
                         onClick={() => handleReplyLike(forum.id, reply.id)}
                       >
                         <Heart size={13} />
                         {reply.likes}
                       </button>
-                      {reply.level < 3 ? (
+                      {forum.status === "Abierto" && reply.level < 3 ? (
                         <button
                           className="focus-ring inline-flex h-8 items-center gap-1 rounded bg-ink px-2 text-white"
                           onClick={() => selectReplyTarget(forum.id, reply.id)}
@@ -132,11 +149,7 @@ export function ForumsSection() {
                           <Reply size={13} />
                           Responder
                         </button>
-                      ) : (
-                        <button className="focus-ring inline-flex h-8 items-center gap-1 rounded border border-ink/12 px-2 text-ink/72">
-                          Seguir hilo
-                        </button>
-                      )}
+                      ) : null}
                     </div>
                   </div>
                 ))}
@@ -152,6 +165,7 @@ export function ForumsSection() {
                         </span>
                       </p>
                       <select
+                        aria-label={`Destino de la respuesta en ${forum.title}`}
                         className="h-10 rounded border border-ink/12 bg-white px-3 text-sm outline-none"
                         value={targets[forum.id] ?? ""}
                         onChange={(event) =>
@@ -171,6 +185,8 @@ export function ForumsSection() {
                           ))}
                       </select>
                       <textarea
+                        aria-label={`Tu respuesta en ${forum.title}`}
+                        maxLength={5000}
                         className="min-h-24 rounded border border-ink/12 bg-white p-3 text-sm leading-6 outline-none"
                         placeholder="Escribe tu respuesta..."
                         value={bodies[forum.id] ?? ""}
@@ -182,6 +198,7 @@ export function ForumsSection() {
                         }
                       />
                       <button
+                        disabled={isMutating || !bodies[forum.id]?.trim()}
                         className="focus-ring inline-flex h-10 items-center justify-center gap-2 rounded bg-ink px-4 text-sm font-bold text-white"
                         onClick={() => void publishReply(forum.id)}
                       >

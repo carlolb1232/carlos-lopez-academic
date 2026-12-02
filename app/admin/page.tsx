@@ -23,12 +23,11 @@ import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { makeId, useAcademicData } from "@/components/AcademicDataProvider";
 import { UserImportPanel } from "@/components/UserImportPanel";
+import { DataStatus } from "@/components/DataStatus";
 import { allowPublicSignup } from "@/lib/auth-config";
 import { adminCards } from "@/lib/data";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 import type { Course, CourseForum, Profile } from "@/lib/types";
-
-const ADMIN_EMAIL = "carlolb1232@gmail.com";
 
 export default function AdminPage() {
   const data = useAcademicData();
@@ -38,13 +37,14 @@ export default function AdminPage() {
   const [loginPassword, setLoginPassword] = useState("");
   const [authError, setAuthError] = useState("");
   const [authLoading, setAuthLoading] = useState(false);
-  const [profileDraft, setProfileDraft] = useState<Profile>(data.profile);
+  const [profileEdits, setProfileDraft] = useState<Profile | null>(null);
+  const profileDraft = profileEdits ?? data.profile;
   const [courseDraft, setCourseDraft] = useState<Course>({
     code: "",
     name: "",
     period: "2026-I",
     status: "Actual",
-    school: "Facultad UNCP",
+    school: data.profile.institution,
     files: 0,
     description: "",
   });
@@ -53,7 +53,7 @@ export default function AdminPage() {
     year: "2026",
     type: "Articulo",
     venue: "",
-    authors: "Carlos F. López Rengifo",
+    authors: data.profile.name,
     status: "Borrador",
   });
   const [timelineDraft, setTimelineDraft] = useState({
@@ -90,48 +90,37 @@ export default function AdminPage() {
 
   useEffect(() => {
     if (!supabase) return;
-    void supabase.auth.getSession().then(({ data: sessionData }) => {
-      const isAdmin = sessionData.session?.user.email === ADMIN_EMAIL;
-      setIsAuthenticated(isAdmin);
-      if (sessionData.session && !isAdmin) {
-        setAuthError(
-          "Esta cuenta puede participar en foros, pero no administrar el sitio.",
-        );
-      }
+    let active = true;
+    let revision = 0;
+    const check = async () => {
+      const request = ++revision;
+      const { data: sessionData } = await supabase!.auth.getSession();
+      const { data: allowed, error } = sessionData.session
+        ? await supabase!.rpc("is_admin")
+        : { data: false, error: null };
+      if (!active || request !== revision) return;
+      setIsAuthenticated(allowed === true && !error);
+      setAuthError(
+        sessionData.session && allowed !== true
+          ? "Esta cuenta puede participar en los foros, pero no administrar el sitio."
+          : "",
+      );
       setSessionChecked(true);
-    });
+    };
+    void check();
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      const isAdmin = session?.user.email === ADMIN_EMAIL;
-      setIsAuthenticated(isAdmin);
-      if (session && !isAdmin) {
-        setAuthError(
-          "Esta cuenta puede participar en foros, pero no administrar el sitio.",
-        );
-      }
-      setSessionChecked(true);
+    } = supabase.auth.onAuthStateChange(() => {
+      // Supabase auth callbacks must not await other auth calls while holding its lock.
+      window.setTimeout(() => {
+        if (active) void check();
+      }, 0);
     });
-    return () => subscription.unsubscribe();
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
   }, []);
-
-  useEffect(() => {
-    if (isAuthenticated && data.mode === "supabase") {
-      void data.refreshData();
-    }
-  }, [isAuthenticated, data.mode, data.refreshData]);
-
-  useEffect(() => {
-    if (!data.loading) {
-      setProfileDraft(data.profile);
-      if (!forumDraft.courseCode && data.courses[0]) {
-        setForumDraft((current) => ({
-          ...current,
-          courseCode: data.courses[0].code,
-        }));
-      }
-    }
-  }, [data.loading, data.profile, data.courses, forumDraft.courseCode]);
 
   async function login(event: FormEvent) {
     event.preventDefault();
@@ -145,8 +134,6 @@ export default function AdminPage() {
     setAuthLoading(false);
     if (error) {
       setAuthError(error.message);
-    } else if (loginEmail.trim().toLowerCase() !== ADMIN_EMAIL) {
-      setAuthError("Esta cuenta no tiene permisos de administración.");
     }
   }
 
@@ -154,89 +141,121 @@ export default function AdminPage() {
     if (supabase) await supabase.auth.signOut();
   }
 
-  function saveProfile(event: FormEvent) {
-    event.preventDefault();
-    data.updateProfile(profileDraft);
+  async function saveProfile(event: FormEvent) {
+    try {
+      event.preventDefault();
+      await data.updateProfile(profileDraft);
+    } catch {
+      /* The provider keeps the form data and displays the error. */
+    }
   }
 
-  function addCourse(event: FormEvent) {
-    event.preventDefault();
-    if (!courseDraft.code.trim() || !courseDraft.name.trim()) return;
-    data.addCourse({
-      ...courseDraft,
-      code: courseDraft.code.trim().toUpperCase(),
-    });
-    setCourseDraft({
-      ...courseDraft,
-      code: "",
-      name: "",
-      description: "",
-      files: 0,
-    });
+  async function addCourse(event: FormEvent) {
+    try {
+      event.preventDefault();
+      if (!courseDraft.code.trim() || !courseDraft.name.trim()) return;
+      await data.addCourse({
+        ...courseDraft,
+        code: courseDraft.code.trim().toUpperCase(),
+      });
+      setCourseDraft({
+        ...courseDraft,
+        code: "",
+        name: "",
+        description: "",
+        files: 0,
+      });
+    } catch {
+      /* The provider keeps the form data and displays the error. */
+    }
   }
 
-  function addPublication(event: FormEvent) {
-    event.preventDefault();
-    if (!publicationDraft.title.trim()) return;
-    data.addPublication({ ...publicationDraft, id: makeId("publication") });
-    setPublicationDraft({ ...publicationDraft, title: "", venue: "" });
+  async function addPublication(event: FormEvent) {
+    try {
+      event.preventDefault();
+      if (!publicationDraft.title.trim()) return;
+      await data.addPublication({
+        ...publicationDraft,
+        id: makeId("publication"),
+      });
+      setPublicationDraft({ ...publicationDraft, title: "", venue: "" });
+    } catch {
+      /* The provider keeps the form data and displays the error. */
+    }
   }
 
-  function addTimeline(event: FormEvent) {
-    event.preventDefault();
-    if (!timelineDraft.title.trim()) return;
-    data.addTimelineEvent({ ...timelineDraft, id: makeId("timeline") });
-    setTimelineDraft({ ...timelineDraft, title: "", description: "" });
+  async function addTimeline(event: FormEvent) {
+    try {
+      event.preventDefault();
+      if (!timelineDraft.title.trim()) return;
+      await data.addTimelineEvent({ ...timelineDraft, id: makeId("timeline") });
+      setTimelineDraft({ ...timelineDraft, title: "", description: "" });
+    } catch {
+      /* The provider keeps the form data and displays the error. */
+    }
   }
 
-  function addForum(event: FormEvent) {
-    event.preventDefault();
-    const course = data.courses.find(
-      (item) => item.code === forumDraft.courseCode,
-    );
-    if (!course || !forumDraft.title.trim()) return;
-    data.addForum({
-      id: makeId("forum"),
-      courseCode: course.code,
-      courseName: course.name,
-      title: forumDraft.title,
-      status: forumDraft.status,
-      replies: 0,
-      likes: 0,
-      lastActivity: "Ahora",
-      excerpt:
-        forumDraft.excerpt || "Foro creado desde el panel administrativo.",
-      thread: [],
-    });
-    setForumDraft({ ...forumDraft, title: "", excerpt: "" });
+  async function addForum(event: FormEvent) {
+    try {
+      event.preventDefault();
+      const course = data.courses.find(
+        (item) => item.code === forumDraft.courseCode,
+      );
+      if (!course || !forumDraft.title.trim()) return;
+      await data.addForum({
+        id: makeId("forum"),
+        courseCode: course.code,
+        courseName: course.name,
+        title: forumDraft.title,
+        status: forumDraft.status,
+        replies: 0,
+        likes: 0,
+        lastActivity: "Ahora",
+        excerpt:
+          forumDraft.excerpt || "Foro creado desde el panel administrativo.",
+        thread: [],
+      });
+      setForumDraft({ ...forumDraft, title: "", excerpt: "" });
+    } catch {
+      /* The provider keeps the form data and displays the error. */
+    }
   }
 
-  function addReply(forumId: string) {
-    const forum = data.courseForums.find((item) => item.id === forumId);
-    const body = replyDrafts[forumId]?.trim();
-    if (!forum || !body) return;
-    const targetId = replyTargets[forumId];
-    const target = forum.thread.find((reply) => reply.id === targetId);
-    const nextLevel = (target ? Math.min(target.level + 1, 3) : 1) as 1 | 2 | 3;
-    data.addForumReply(forumId, {
-      id: makeId("reply"),
-      author: data.profile.name,
-      body,
-      likes: 0,
-      level: nextLevel,
-      parentId: target?.id,
-    });
-    setReplyDrafts((current) => ({ ...current, [forumId]: "" }));
+  async function addReply(forumId: string) {
+    try {
+      const forum = data.courseForums.find((item) => item.id === forumId);
+      const body = replyDrafts[forumId]?.trim();
+      if (!forum || !body) return;
+      const targetId = replyTargets[forumId];
+      const target = forum.thread.find((reply) => reply.id === targetId);
+      const nextLevel = (target ? Math.min(target.level + 1, 3) : 1) as
+        1 | 2 | 3;
+      await data.addForumReply(forumId, {
+        id: makeId("reply"),
+        author: data.profile.name,
+        body,
+        likes: 0,
+        level: nextLevel,
+        parentId: target?.id,
+      });
+      setReplyDrafts((current) => ({ ...current, [forumId]: "" }));
+    } catch {
+      /* The provider keeps the form data and displays the error. */
+    }
   }
 
-  function handleCourseFile(courseCode: string, file: File | null) {
-    if (!file) return;
-    void data.uploadCourseFile({
-      courseCode,
-      file,
-      visibility: fileVisibility[courseCode] ?? "Publico",
-      category: fileCategories[courseCode] ?? "Otro",
-    });
+  async function handleCourseFile(courseCode: string, file: File | null) {
+    try {
+      if (!file) return;
+      await data.uploadCourseFile({
+        courseCode,
+        file,
+        visibility: fileVisibility[courseCode] ?? "Publico",
+        category: fileCategories[courseCode] ?? "Otro",
+      });
+    } catch {
+      /* The provider keeps the form data and displays the error. */
+    }
   }
 
   if (!sessionChecked || data.loading) {
@@ -244,7 +263,7 @@ export default function AdminPage() {
       <main className="grid min-h-screen place-items-center bg-paper">
         <div className="inline-flex items-center gap-3 text-sm font-bold text-muted">
           <LoaderCircle className="animate-spin" size={20} />
-          Preparando panel administrativo...
+          Preparando administración…
         </div>
       </main>
     );
@@ -262,7 +281,8 @@ export default function AdminPage() {
           </div>
           <h1 className="mt-5 text-2xl font-bold">Acceso administrativo</h1>
           <p className="mt-2 text-sm leading-6 text-muted">
-            Inicia sesion con el usuario creado en Supabase Auth.
+            Ingresa con tu cuenta autorizada para gestionar el contenido
+            académico.
           </p>
           <div className="mt-6 grid gap-4">
             <TextField
@@ -306,7 +326,8 @@ export default function AdminPage() {
   }
 
   return (
-    <main className="min-h-screen bg-paper">
+    <main id="contenido" className="min-h-screen bg-paper">
+      <DataStatus />
       <header className="border-b border-ink/10 bg-white">
         <div className="section-shell flex min-h-16 items-center justify-between gap-4">
           <div>
@@ -574,7 +595,16 @@ export default function AdminPage() {
                         </div>
                         <button
                           className="focus-ring inline-flex h-9 items-center gap-2 rounded border border-ink/12 px-3 text-sm font-bold text-copper"
-                          onClick={() => data.deleteCourse(course.code)}
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                "¿Eliminar este curso y sus materiales asociados? Esta acción no se puede deshacer.",
+                              )
+                            )
+                              void data
+                                .deleteCourse(course.code)
+                                .catch(() => {});
+                          }}
                         >
                           <Trash2 size={15} />
                           Eliminar
@@ -584,7 +614,10 @@ export default function AdminPage() {
                       <div className="mt-4 grid gap-4 xl:grid-cols-[1fr_330px]">
                         <FileTable
                           files={files}
-                          onDelete={data.deleteCourseFile}
+                          onDelete={async (id) => {
+                            if (window.confirm("¿Eliminar este archivo?"))
+                              await data.deleteCourseFile(id).catch(() => {});
+                          }}
                         />
                         <div className="rounded border border-dashed border-ink/22 bg-paper p-4">
                           <UploadBlock
@@ -706,7 +739,10 @@ export default function AdminPage() {
                     key={item.id}
                     title={item.title}
                     meta={`${item.year} · ${item.type} · ${item.authors}`}
-                    onDelete={() => data.deletePublication(item.id)}
+                    onDelete={() => {
+                      if (window.confirm("¿Eliminar esta publicación?"))
+                        void data.deletePublication(item.id).catch(() => {});
+                    }}
                   />
                 ))}
               </div>
@@ -768,7 +804,10 @@ export default function AdminPage() {
                     key={event.id}
                     title={`${event.year} · ${event.title}`}
                     meta={`${event.type} · ${event.description}`}
-                    onDelete={() => data.deleteTimelineEvent(event.id)}
+                    onDelete={() => {
+                      if (window.confirm("¿Eliminar este hito?"))
+                        void data.deleteTimelineEvent(event.id).catch(() => {});
+                    }}
                   />
                 ))}
               </div>
@@ -1055,7 +1094,7 @@ function ForumAdmin({
               </div>
               <button
                 className="focus-ring inline-flex h-8 items-center gap-1 rounded bg-white px-2 text-xs font-bold"
-                onClick={() => data.likeForum(forum.id)}
+                onClick={() => void data.likeForum(forum.id).catch(() => {})}
               >
                 <Heart size={13} />
                 Like
@@ -1081,7 +1120,11 @@ function ForumAdmin({
                     <div className="mt-3 flex flex-wrap gap-2 text-xs font-bold">
                       <button
                         className="focus-ring inline-flex h-8 items-center gap-1 rounded bg-paper px-2 text-ink/72"
-                        onClick={() => data.likeReply(forum.id, reply.id)}
+                        onClick={() =>
+                          void data
+                            .likeReply(forum.id, reply.id)
+                            .catch(() => {})
+                        }
                       >
                         <Heart size={13} />
                         {reply.likes}
